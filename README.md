@@ -17,29 +17,31 @@ tpl src/app/features/tasks/task-board.component.html
       L34 (removed) -> TaskBoardComponent.remove L58-61
 ```
 
-Status: early (0.1). Built and tested on Angular 18, 19 and 20 fixtures and one demo app; not yet
-published to npm and not yet used on a large real project. See [Results and limits](#results-and-limits).
+Status: early (0.1). Built and tested on Angular 18, 19 and 20 fixtures and one demo app; not yet used on a
+large real project. See [Results and limits](#results-and-limits).
 
 ## Quick start
 
-Requires Node 20.19 or newer. Until it is published to npm, build it from source:
+Requires Node 20.19 or newer. In your Angular project:
+
+```
+npx ng-codemap build        # writes .codemap/
+npx ng-codemap init         # tells AI tools to use the map first
+npx ng-codemap watch        # keeps the map fresh while you edit
+```
+
+Or install it once: `npm install -g ng-codemap` (then drop the `npx`), or per project:
+`npm install -D ng-codemap`.
+
+To run from source instead:
 
 ```
 git clone https://github.com/RDJ2000/ng-codemap.git
 cd ng-codemap
-npm install          # also builds (the "prepare" script)
-npm link             # optional: puts `ng-codemap` on your PATH
+npm install
+npm run build
+npm link             # puts `ng-codemap` on your PATH
 ```
-
-Then, in your Angular project:
-
-```
-ng-codemap build        # writes .codemap/
-ng-codemap init         # tells AI tools to use the map first
-ng-codemap watch        # keeps the map fresh while you edit
-```
-
-Without `npm link`, run `node /path/to/ng-codemap/dist/cli/index.js <command> [project]` instead.
 
 ## Commands
 

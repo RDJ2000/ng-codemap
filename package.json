@@ -18,7 +18,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "prepare": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm run build",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "setup:fixtures": "npm install --prefix tests/fixtures/ng18-app @angular/compiler@~18.2.0 && npm install --prefix tests/fixtures/ng19-app @angular/compiler@~19.2.0 && npm install --prefix examples/taskboard"
