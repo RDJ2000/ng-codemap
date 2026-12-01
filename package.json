@@ -1,0 +1,52 @@
+{
+  "name": "ng-codemap",
+  "version": "0.1.0",
+  "description": "Deterministic, offline code map for Angular projects: symbols, flows and exact line ranges, so AI tools read less.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "ng-codemap": "dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "setup:fixtures": "npm install --prefix tests/fixtures/ng18-app @angular/compiler@~18.2.0 && npm install --prefix tests/fixtures/ng19-app @angular/compiler@~19.2.0 && npm install --prefix examples/taskboard"
+  },
+  "keywords": [
+    "angular",
+    "codemap",
+    "ast",
+    "ai",
+    "context",
+    "typescript"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "ts-morph": "^28.0.0"
+  },
+  "peerDependencies": {
+    "@angular/compiler": ">=18 <21"
+  },
+  "peerDependenciesMeta": {
+    "@angular/compiler": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@angular/compiler": "^20.3.35",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

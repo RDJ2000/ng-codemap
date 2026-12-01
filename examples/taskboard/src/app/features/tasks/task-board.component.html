@@ -1,0 +1,50 @@
+@let open = total() - columns()['done'].length;
+<section class="board">
+  <h2>Board ({{ open }} open of {{ total() }})</h2>
+  <progress [value]="doneRatio()" max="1"></progress>
+
+  <app-task-filters [(filter)]="filter" />
+
+  @if (selectedCount() > 0) {
+    <p>
+      {{ selectedCount() }} selected
+      <button type="button" (click)="removeSelected()">Delete selected</button>
+      <button type="button" (click)="clearSelection()">Clear</button>
+    </p>
+  }
+
+  @switch (true) {
+    @case (loading()) {
+      <p>Loading tasks...</p>
+    }
+    @case (total() === 0) {
+      <p>No tasks yet.</p>
+    }
+    @default {
+      <div class="columns">
+        @for (status of statuses; track status) {
+          <div class="column">
+            <h3>{{ status }} ({{ columns()[status].length }})</h3>
+            @for (task of columns()[status]; track task.id) {
+              <app-task-card
+                [task]="task"
+                [selected]="isSelected(task.id)"
+                (selectedChange)="setSelected(task.id, $event)"
+                (moved)="move($event)"
+                (removed)="remove($event)"
+              />
+            } @empty {
+              <p>Nothing here.</p>
+            }
+          </div>
+        }
+      </div>
+    }
+  }
+
+  @defer (on viewport) {
+    <app-task-form [projectId]="projectId()" (created)="add($event)" />
+  } @placeholder {
+    <p>Task form loads when visible.</p>
+  }
+</section>

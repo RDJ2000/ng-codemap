@@ -1,0 +1,18 @@
+<article [class.overdue]="overdue()" [class.selected]="selected()" appHighlight (click)="toggle()">
+  <header>
+    <h3>{{ task().title }}</h3>
+    <app-status-badge [status]="task().status" />
+  </header>
+  @if (task().description; as desc) {
+    <p>{{ desc }}</p>
+  }
+  @if (dueSoon()) {
+    <small>Due {{ task().dueDate | relativeTime }}</small>
+  }
+  <footer>
+    @if (nextStatus(); as next) {
+      <button type="button" (click)="advance(); $event.stopPropagation()">Move to {{ next }}</button>
+    }
+    <button type="button" (click)="remove(); $event.stopPropagation()">Delete</button>
+  </footer>
+</article>

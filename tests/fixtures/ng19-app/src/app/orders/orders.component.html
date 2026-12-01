@@ -1,0 +1,21 @@
+@let total = visible().length;
+<h2>Orders ({{ total }})</h2>
+<input [value]="filter()" (input)="filter.set($any($event.target).value)" />
+@defer (on viewport) {
+  @switch (total) {
+    @case (0) {
+      <p>None</p>
+    }
+    @default {
+      @for (o of visible(); track o.id) {
+        <app-order-row [order]="o" (remove)="reload()" />
+      } @empty {
+        <p>empty</p>
+      }
+    }
+  }
+} @placeholder {
+  <p>...</p>
+}
+<span>{{ count$ | async }}</span>
+<ng-content select="footer" />

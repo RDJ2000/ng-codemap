@@ -1,0 +1,10 @@
+export { buildMap, createBuilder } from './build.js';
+export type { BuildOptions, BuildResult, BuildStats, Builder } from './build.js';
+export { initInstructions, snippet, TARGET_FILES } from './init.js';
+export type { InitAction, InitOptions, Target } from './init.js';
+export { watchProject } from './watch.js';
+export type { WatchOptions, WatchUpdate, Watcher } from './watch.js';
+export { defaultDetectors } from './angular/detectors/index.js';
+export { renderFile, renderFileParts, renderIndex } from './output/markdown.js';
+export { writeOutput, renderOutputs, syncOutputs, findStale } from './output/write.js';
+export type * from './core/types.js';

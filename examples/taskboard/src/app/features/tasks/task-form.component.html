@@ -1,0 +1,26 @@
+<form [formGroup]="form" (ngSubmit)="submit()">
+  <label>
+    Title
+    <input formControlName="title" />
+  </label>
+  @if (submitted() && form.controls.title.invalid) {
+    <p class="error">Title needs at least 3 characters.</p>
+  }
+  <label>
+    Description
+    <textarea formControlName="description"></textarea>
+  </label>
+  <label>
+    Priority
+    <select formControlName="priority">
+      @for (p of priorities; track p) {
+        <option [value]="p">{{ p }}</option>
+      }
+    </select>
+  </label>
+  <label>
+    Due
+    <input type="date" formControlName="dueDate" />
+  </label>
+  <button type="submit" [disabled]="!canSubmit()">Add task</button>
+</form>

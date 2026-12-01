@@ -1,0 +1,26 @@
+<header>
+  <nav>
+    <a routerLink="/projects" routerLinkActive="active">Projects</a>
+    @if (auth.isAdmin()) {
+      <a routerLink="/reports" routerLinkActive="active">Reports</a>
+    }
+  </nav>
+  <span>
+    @if (auth.isLoggedIn()) {
+      {{ auth.displayName() }}
+      <button type="button" (click)="logout()">Log out</button>
+    } @else {
+      <a routerLink="/login">Log in</a>
+    }
+  </span>
+</header>
+
+<main>
+  <router-outlet />
+</main>
+
+<aside class="toasts">
+  @for (t of notify.toasts(); track t.id) {
+    <div [class.error]="t.level === 'error'" (click)="notify.dismiss(t.id)">{{ t.message }}</div>
+  }
+</aside>

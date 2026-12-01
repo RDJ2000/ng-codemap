@@ -1,0 +1,79 @@
+<h1>Reports</h1>
+
+<section class="summary">
+  <p>
+    {{ filtered().length }} tasks, {{ overdueCount() }} overdue, {{ formatPercent(completion()) }} complete
+  </p>
+  <ul>
+    <li>To do: {{ byStatus().todo }}</li>
+    <li>In progress: {{ byStatus().doing }}</li>
+    <li>Done: {{ byStatus().done }}</li>
+  </ul>
+</section>
+
+<section class="filters">
+  <input placeholder="Search" [value]="query()" (input)="setQuery($any($event.target).value)" />
+  <select [value]="statusFilter()" (change)="setStatusFilter($any($event.target).value)">
+    <option value="all">All statuses</option>
+    @for (s of statuses; track s) {
+      <option [value]="s">{{ statusLabel(s) }}</option>
+    }
+  </select>
+  <select [value]="priorityFilter()" (change)="setPriorityFilter($any($event.target).value)">
+    <option value="all">All priorities</option>
+    <option value="low">Low</option>
+    <option value="medium">Medium</option>
+    <option value="high">High</option>
+  </select>
+  <input type="date" [value]="dateFrom()" (change)="setDateRange($any($event.target).value, dateTo())" />
+  <input type="date" [value]="dateTo()" (change)="setDateRange(dateFrom(), $any($event.target).value)" />
+  @if (hasFilters()) {
+    <button type="button" (click)="resetFilters()">Reset</button>
+  }
+</section>
+
+<table>
+  <thead>
+    <tr>
+      <th><input type="checkbox" [checked]="allOnPageSelected()" (change)="togglePage()" /></th>
+      <th (click)="toggleSort('title')">Title {{ sortIcon('title') }}</th>
+      <th (click)="toggleSort('status')">Status {{ sortIcon('status') }}</th>
+      <th (click)="toggleSort('priority')">Priority {{ sortIcon('priority') }}</th>
+      <th (click)="toggleSort('dueDate')">Due {{ sortIcon('dueDate') }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    @for (row of rows(); track row.id) {
+      <tr [class.selected]="isSelected(row.id)">
+        <td><input type="checkbox" [checked]="isSelected(row.id)" (change)="toggleRow(row.id)" /></td>
+        <td>{{ row.title }}</td>
+        <td><app-status-badge [status]="row.status" /></td>
+        <td [class]="priorityClass(row.priority)">{{ row.priority }}</td>
+        <td>{{ row.dueDate | relativeTime }}</td>
+      </tr>
+    } @empty {
+      <tr><td colspan="5">No tasks match.</td></tr>
+    }
+  </tbody>
+</table>
+
+<nav class="pager">
+  <button type="button" (click)="goFirst()" [disabled]="!canPrev()">First</button>
+  <button type="button" (click)="prevPage()" [disabled]="!canPrev()">Prev</button>
+  <span>Page {{ page() }} of {{ pageCount() }}</span>
+  <button type="button" (click)="nextPage()" [disabled]="!canNext()">Next</button>
+  <button type="button" (click)="goLast()" [disabled]="!canNext()">Last</button>
+  <select [value]="pageSize()" (change)="setPageSize(+$any($event.target).value)">
+    @for (size of pageSizes; track size) {
+      <option [value]="size">{{ size }} / page</option>
+    }
+  </select>
+</nav>
+
+<footer>
+  <button type="button" (click)="selectAllFiltered()">Select all ({{ filtered().length }})</button>
+  <button type="button" (click)="invertSelection()">Invert</button>
+  <button type="button" (click)="clearSelection()" [disabled]="selectedCount() === 0">Clear</button>
+  <button type="button" (click)="exportSelected()" [disabled]="selectedCount() === 0">Export selected</button>
+  <button type="button" (click)="exportAll()">Export all</button>
+</footer>

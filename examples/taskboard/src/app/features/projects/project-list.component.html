@@ -1,0 +1,11 @@
+<h2>Projects</h2>
+<ul>
+  <li *ngFor="let p of projects(); trackBy: trackById">
+    <a [routerLink]="['/projects', p.id]">{{ p.name }}</a>
+  </li>
+</ul>
+<p *ngIf="projects().length === 0">No projects yet.</p>
+<form (ngSubmit)="create()">
+  <input name="name" [(ngModel)]="newName" placeholder="New project" />
+  <button type="submit" [disabled]="creating">Create</button>
+</form>

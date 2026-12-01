@@ -1,0 +1,14 @@
+<div class="filters">
+  <input placeholder="Search" [value]="query()" (input)="setQuery($any($event.target).value)" />
+  <select [value]="filter().status" (change)="setStatus($any($event.target).value)">
+    @for (s of statuses; track s) {
+      <option [value]="s">{{ s }}</option>
+    }
+  </select>
+  <select [value]="filter().priority" (change)="setPriority($any($event.target).value)">
+    @for (p of priorities; track p) {
+      <option [value]="p">{{ p }}</option>
+    }
+  </select>
+  <button type="button" (click)="reset()">Reset</button>
+</div>

@@ -1,0 +1,7 @@
+{
+  "name": "orders-app-fixture",
+  "private": true,
+  "dependencies": {
+    "@angular/core": "^20.3.0"
+  }
+}

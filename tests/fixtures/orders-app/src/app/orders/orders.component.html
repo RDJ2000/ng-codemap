@@ -1,0 +1,11 @@
+<h2>Orders</h2>
+@if (loading()) {
+  <p>Loading...</p>
+} @else {
+  @for (o of orders(); track o.id) {
+    <div (click)="onOpen(o.id)">
+      {{ o.name }}
+      <button (click)="onDelete(o.id)">Delete</button>
+    </div>
+  }
+}

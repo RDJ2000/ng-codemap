@@ -1,0 +1,25 @@
+{
+  "name": "taskboard-demo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Demo Angular 20 app used to exercise ng-codemap (signals, computed, effects, NgRx, guards, forms, big component).",
+  "scripts": {
+    "typecheck": "ngc -p tsconfig.app.json --noEmit"
+  },
+  "dependencies": {
+    "@angular/common": "^20.3.35",
+    "@angular/compiler": "^20.3.35",
+    "@angular/core": "^20.3.35",
+    "@angular/forms": "^20.3.35",
+    "@angular/platform-browser": "^20.3.35",
+    "@angular/router": "^20.3.35",
+    "@ngrx/effects": "^20.1.0",
+    "@ngrx/store": "^20.1.0",
+    "rxjs": "^7.8.2",
+    "tslib": "^2.9.1"
+  },
+  "devDependencies": {
+    "@angular/compiler-cli": "^20.3.35",
+    "typescript": "5.9"
+  }
+}

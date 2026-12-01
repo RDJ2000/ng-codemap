@@ -1,0 +1,11 @@
+<h2>{{ title | shorten }}</h2>
+<form [formGroup]="form">
+  <input formControlName="query" />
+  <input formControlName="category" />
+</form>
+<ul>
+  <li *ngFor="let p of products">
+    <app-product-card [product]="p" (picked)="onPick(p)" appHighlight></app-product-card>
+  </li>
+</ul>
+<p *ngIf="!products.length">{{ 0 | currency }}</p>
