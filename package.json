@@ -32,6 +32,14 @@
     "typescript"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RDJ2000/ng-codemap.git"
+  },
+  "homepage": "https://github.com/RDJ2000/ng-codemap#readme",
+  "bugs": {
+    "url": "https://github.com/RDJ2000/ng-codemap/issues"
+  },
   "dependencies": {
     "ts-morph": "^28.0.0"
   },

@@ -25,7 +25,7 @@ published to npm and not yet used on a large real project. See [Results and limi
 Requires Node 20.19 or newer. Until it is published to npm, build it from source:
 
 ```
-git clone <this repository>
+git clone https://github.com/RDJ2000/ng-codemap.git
 cd ng-codemap
 npm install          # also builds (the "prepare" script)
 npm link             # optional: puts `ng-codemap` on your PATH
