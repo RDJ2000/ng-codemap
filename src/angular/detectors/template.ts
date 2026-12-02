@@ -138,7 +138,7 @@ export const templateDetector: Detector = {
       const tpl: TemplateEntry = { file, inline, owner: comp.className, blocks, edges, reads: {}, pipes: {}, controls: {}, attrs: {}, refs: [] };
       const seen = new Set<string>();
       const addEdge = (e: Edge) => {
-        const key = `${e.kind}|${e.line}|${e.from}|${e.to}`;
+        const key = `${e.kind}|${e.line}|${e.from}|${e.to}|${e.via ? e.detail : ''}`;
         if (!seen.has(key)) {
           seen.add(key);
           edges.push(e);
@@ -219,12 +219,16 @@ export const templateDetector: Detector = {
             const target = rootIdent(o.handler?.source);
             const member = target ? members.get(target) : undefined;
             if (member && o.sourceSpan) {
+              // `field.method(...)` on an injected store or service: the linker may name the method.
+              const call = /^\s*(\w+)\??\.(\w+)\s*\(/.exec(o.handler?.source ?? '');
+              const type = call && call[1] === member.name ? shared.fields.get(comp.className)?.get(member.name) : undefined;
               addEdge({
                 kind: 'event',
                 from: `(${o.name})`,
                 to: `${comp.className}.${member.name}`,
                 line: at,
                 toRange: [member.start, member.end],
+                ...(type ? { via: type, detail: call![2]! } : {}),
               });
             }
             // Handlers are not "reads", but string keys and field accesses inside them are field uses.

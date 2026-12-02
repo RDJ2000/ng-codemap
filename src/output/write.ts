@@ -1,8 +1,9 @@
-import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { BuildResult } from '../build.js';
 import { estimateTokens, hashText } from '../core/util.js';
 import { renderFields, renderFileParts, renderIndexParts } from './markdown.js';
+import { assertSafeOutDir, clearPreviousMap, removeOutput } from './safe-dir.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -11,6 +12,8 @@ export interface Manifest {
   angular?: string;
   /** relative path -> hash, for every input (ts and templates). */
   inputs: Record<string, string>;
+  /** Every file written, so the next build deletes exactly those. */
+  outputs: string[];
 }
 
 export interface WriteStats {
@@ -58,7 +61,7 @@ export function renderOutputs(result: BuildResult): RenderedOutputs {
   const fields = renderFields(result.entries);
   if (fields) files.set('FIELDS.md', fields);
   files.set('graph.json', JSON.stringify(result.entries, null, 1));
-  const manifest: Manifest = { schemaVersion: SCHEMA_VERSION, angular: result.env.version, inputs };
+  const manifest: Manifest = { schemaVersion: SCHEMA_VERSION, angular: result.env.version, inputs, outputs: [...files.keys()] };
   files.set('manifest.json', JSON.stringify(manifest, null, 1));
 
   return {
@@ -103,21 +106,20 @@ export function syncOutputs(outDir: string, next: OutputFiles, previous: OutputF
   }
   for (const name of previous.keys()) {
     if (next.has(name)) continue;
-    try {
-      unlinkSync(path.join(outDir, name));
-    } catch {
-      // already gone
-    }
+    removeOutput(outDir, name);
     removed.push(name);
   }
   return { written, removed, unchanged };
 }
 
-/** Full write: wipes the output folder and writes everything. */
+/** Full write: replaces the previous map in the folder, leaving any other file there alone. */
 export function writeOutput(result: BuildResult, outDir: string): WriteStats {
+  assertSafeOutDir(result.root, outDir);
   const { files, stats } = renderOutputs(result);
-  rmSync(outDir, { recursive: true, force: true });
+  clearPreviousMap(outDir);
   mkdirSync(outDir, { recursive: true });
+  // The manifest goes first: it marks the folder as ours even if writing is interrupted.
+  writeOne(outDir, 'manifest.json', files.get('manifest.json')!);
   for (const [name, content] of files) writeOne(outDir, name, content);
   return stats;
 }

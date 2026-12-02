@@ -30,6 +30,28 @@ export function bodiesOf(cls: ClassDeclaration): Body[] {
   return out;
 }
 
+/**
+ * What a method is called on, when syntax alone tells: `this.field.m()` (using the injected type of
+ * the field) or `inject(Type).m()`.
+ */
+export function receiverOf(
+  callee: Node,
+  fields: Map<string, string>,
+): { method: string; field?: string; type?: string } | undefined {
+  if (!Node.isPropertyAccessExpression(callee)) return undefined;
+  const method = callee.getName();
+  const target = callee.getExpression();
+  if (Node.isPropertyAccessExpression(target) && target.getExpression().getKind() === SyntaxKind.ThisKeyword) {
+    const field = target.getName();
+    return { method, field, type: fields.get(field) };
+  }
+  if (Node.isCallExpression(target) && target.getExpression().getText() === 'inject') {
+    const type = target.getArguments()[0]?.getText();
+    return type ? { method, type } : undefined;
+  }
+  return undefined;
+}
+
 export function stringValue(n: Node | undefined): string | undefined {
   return (
     n?.asKind(SyntaxKind.StringLiteral)?.getLiteralValue() ??
@@ -137,45 +159,6 @@ export function thisRefs(node: Node): Set<string> {
     if (pa.getExpression().getKind() === SyntaxKind.ThisKeyword) out.add(pa.getName());
   }
   return out;
-}
-
-const segment = (n: Node): string => {
-  if (Node.isIdentifier(n)) return n.getText();
-  if (Node.isPropertyAccessExpression(n)) return n.getName();
-  return '?';
-};
-
-/**
- * Best-effort URL from an argument: string literal, template literal (substitutions become
- * `:name`) or a `+` concatenation (non-literal parts become `{name}` and mark it uncertain).
- */
-export function urlOf(n: Node | undefined): { url: string; uncertain: boolean } | undefined {
-  if (!n) return undefined;
-  const plain = stringValue(n);
-  if (plain !== undefined) return { url: plain, uncertain: false };
-
-  if (Node.isTemplateExpression(n)) {
-    let url = n.getHead().getLiteralText();
-    for (const span of n.getTemplateSpans()) {
-      url += `:${segment(span.getExpression())}${span.getLiteral().getLiteralText()}`;
-    }
-    return { url, uncertain: false };
-  }
-  if (Node.isParenthesizedExpression(n)) return urlOf(n.getExpression());
-  // `this.url('/tasks')`: a base-URL helper. The prefix is unknown, so the path is marked uncertain.
-  if (Node.isCallExpression(n) && /^this\.\w+$/.test(n.getExpression().getText())) {
-    const inner = urlOf(n.getArguments()[0]);
-    return inner ? { url: inner.url, uncertain: true } : undefined;
-  }
-  if (Node.isBinaryExpression(n) && n.getOperatorToken().getKind() === SyntaxKind.PlusToken) {
-    const l = urlOf(n.getLeft());
-    const r = urlOf(n.getRight());
-    const part = (x: typeof l, node: Node) => x ?? { url: `{${segment(node)}}`, uncertain: true };
-    const a = part(l, n.getLeft());
-    const b = part(r, n.getRight());
-    return { url: a.url + b.url, uncertain: a.uncertain || b.uncertain || !l || !r };
-  }
-  return undefined;
 }
 
 /** `import('./x').then(m => m.Foo)` -> { spec: './x', name: 'Foo' } */

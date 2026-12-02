@@ -1,4 +1,4 @@
-import type { Node } from 'ts-morph';
+import { Node, SyntaxKind } from 'ts-morph';
 import { callsIn, isFn } from '../../core/ast.js';
 import { relativeImports } from '../../core/imports.js';
 import type { Detector, Edge } from '../../core/types.js';
@@ -31,10 +31,25 @@ export const functionsDetector: Detector = {
         seen.add(key);
         entry.edges.push(e);
       };
+      // `const store = inject(Store)` inside the function, or `inject(Store)` used directly.
+      const stores = new Set<string>(['inject(Store)']);
+      for (const decl of node.getDescendantsOfKind(SyntaxKind.VariableDeclaration)) {
+        if (decl.getInitializer()?.getText() === 'inject(Store)') stores.add(decl.getName());
+      }
+
       for (const call of callsIn(node)) {
-        const text = call.getExpression().getText();
+        const expr = call.getExpression();
+        const text = expr.getText();
         const line = call.getStartLineNumber();
-        if (text === 'inject') {
+        if (Node.isPropertyAccessExpression(expr) && stores.has(expr.getExpression().getText())) {
+          const arg = call.getArguments()[0];
+          const method = expr.getName();
+          if ((method === 'select' || method === 'selectSignal') && arg && (Node.isIdentifier(arg) || Node.isPropertyAccessExpression(arg))) {
+            push({ kind: 'ngrx-select', from: name, to: arg.getText(), line });
+          } else if (method === 'dispatch' && arg && Node.isCallExpression(arg)) {
+            push({ kind: 'ngrx-emit', from: name, to: arg.getExpression().getText(), line });
+          }
+        } else if (text === 'inject') {
           const type = call.getArguments()[0]?.getText();
           if (type) push({ kind: 'inject', from: name, to: type, line });
         } else if (imported.has(text)) {

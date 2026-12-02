@@ -1,4 +1,5 @@
 import { Node, SyntaxKind } from 'ts-morph';
+import { receiverOf } from '../../core/ast.js';
 import type { Detector } from '../../core/types.js';
 
 const FORM_CLASSES = new Set(['FormGroup', 'FormArray', 'FormControl', 'FormRecord']);
@@ -41,11 +42,11 @@ export const formsDetector: Detector = {
           const name = node.getExpression().getText();
           if (FORM_CLASSES.has(name)) label(node, name, node.getArguments()[0]);
         } else if (Node.isCallExpression(node)) {
-          const m = /^this\.(\w+)\.(\w+)$/.exec(node.getExpression().getText());
-          if (!m) continue;
-          const type = fields.get(m[1]!);
-          const kind = BUILDER_METHODS[m[2]!];
-          if (type && BUILDERS.has(type) && kind) label(node, kind, node.getArguments()[0]);
+          // `this.fb.group()` or `inject(FormBuilder).group()`
+          const receiver = receiverOf(node.getExpression(), fields);
+          if (!receiver?.type) continue;
+          const kind = BUILDER_METHODS[receiver.method];
+          if (BUILDERS.has(receiver.type) && kind) label(node, kind, node.getArguments()[0]);
         }
       }
     }

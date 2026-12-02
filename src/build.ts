@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { defaultDetectors } from './angular/detectors/index.js';
 import { scanInjects } from './angular/detectors/di.js';
+import { stateKindOf } from './angular/detectors/state.js';
 import type { AngularEnv, Detector, FileEntry, SharedState } from './core/types.js';
+import { importHints, pickFile, type ImportHints } from './core/imports.js';
 import { hashText, rel } from './core/util.js';
 import { detectAngularEnv } from './loader/angular-env.js';
 import { linkEntries } from './link.js';
@@ -81,29 +83,58 @@ export function createBuilder(opts: BuildOptions): Builder {
       const files = project.getSourceFiles();
 
       // Prepass: project-wide facts a file's analysis depends on.
+      // Classes are identified by `file#Name`: names repeat across a project.
       const ownFields = new Map<string, Map<string, string>>();
-      const bases = new Map<string, string>();
+      const ownState = new Map<string, Map<string, string>>();
+      const baseNames = new Map<string, { base: string; file: string }>();
+      const classFiles = new Map<string, string[]>();
+      const imports = new Map<string, ImportHints>();
       const fieldNames = new Set<string>();
       const enumMembers = new Map<string, Set<string>>();
       for (const sf of files) {
+        const file = rel(root, sf.getFilePath());
+        imports.set(file, importHints(sf, root));
         for (const i of sf.getInterfaces()) for (const p of i.getProperties()) fieldNames.add(p.getName());
         for (const en of sf.getEnums()) enumMembers.set(en.getName(), new Set(en.getMembers().map((m) => m.getName())));
         for (const cls of sf.getClasses()) {
           const name = cls.getName();
           if (!name) continue;
-          ownFields.set(name, scanInjects(cls).fields);
+          const id = `${file}#${name}`;
+          classFiles.set(name, [...(classFiles.get(name) ?? []), file]);
+          const injected = scanInjects(cls).fields;
+          ownFields.set(id, injected);
+          const state = new Map<string, string>();
+          for (const p of cls.getProperties()) {
+            const kind = stateKindOf(p, injected);
+            if (kind) state.set(p.getName(), kind);
+          }
+          ownState.set(id, state);
           const base = cls.getExtends()?.getExpression().getText();
-          if (base) bases.set(name, base);
+          if (base) baseNames.set(id, { base, file });
         }
       }
-      const baseFields = new Map<string, Map<string, string>>();
-      for (const name of ownFields.keys()) {
-        const chain: string[] = [];
-        for (let c = bases.get(name); c && !chain.includes(c) && c !== name; c = bases.get(c)) chain.unshift(c);
-        const merged = new Map<string, string>();
-        for (const ancestor of chain) for (const [k, v] of ownFields.get(ancestor) ?? []) merged.set(k, v);
-        if (merged.size) baseFields.set(name, merged);
+      const bases = new Map<string, string>();
+      for (const [id, { base, file }] of baseNames) {
+        const found = pickFile(classFiles.get(base), base, { file, imports: imports.get(file)! });
+        if (found) bases.set(id, `${found}#${base}`);
       }
+      /** For every class, what its ancestors declare (nearest ancestor wins). */
+      const inherit = (own: Map<string, Map<string, string>>) => {
+        const out = new Map<string, Map<string, string>>();
+        for (const name of own.keys()) {
+          const chain: string[] = [];
+          for (let c = bases.get(name); c && !chain.includes(c) && c !== name; c = bases.get(c)) chain.unshift(c);
+          const merged = new Map<string, string>();
+          for (const ancestor of chain) for (const [k, v] of own.get(ancestor) ?? []) merged.set(k, v);
+          if (merged.size) out.set(name, merged);
+        }
+        return out;
+      };
+      const baseFields = inherit(ownFields);
+      const baseState = inherit(ownState);
+      /** The part of such a map that concerns one file, by class name. */
+      const inFile = (all: Map<string, Map<string, string>>, file: string) =>
+        new Map([...all].filter(([id]) => id.startsWith(`${file}#`)).map(([id, v]) => [id.slice(file.length + 1), v]));
 
       // Anything that makes a cached analysis invalid for every file at once.
       const signature = hashText(
@@ -113,6 +144,7 @@ export function createBuilder(opts: BuildOptions): Builder {
           [...fieldNames].sort(),
           [...enumMembers].map(([k, v]) => [k, [...v].sort()]).sort(),
           [...baseFields].map(([k, v]) => [k, [...v]]).sort(),
+          [...baseState].map(([k, v]) => [k, [...v]]).sort(),
         ]),
       );
 
@@ -136,6 +168,7 @@ export function createBuilder(opts: BuildOptions): Builder {
             hash,
             lineCount: sourceFile.getEndLineNumber(),
             inputs: { [relPath]: hash },
+            imports: imports.get(relPath)!,
             meta: [],
             symbols: [],
             edges: [],
@@ -146,7 +179,7 @@ export function createBuilder(opts: BuildOptions): Builder {
             fieldRefs: [],
             warnings: [],
           };
-          const shared: SharedState = { components: [], fields: new Map(), baseFields, fieldNames, enumMembers };
+          const shared: SharedState = { components: [], fields: new Map(), baseFields: inFile(baseFields, relPath), baseState: inFile(baseState, relPath), fieldNames, enumMembers };
           for (const d of detectors) {
             try {
               d.run({ root, relPath, sourceFile, env, entry, shared });

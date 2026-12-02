@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { SyntaxKind } from 'ts-morph';
+import { SyntaxKind, type Node } from 'ts-morph';
 import { arrayItems, objProp, stringValue } from '../../core/ast.js';
 import type { AngularKind, AngularMeta, Detector } from '../../core/types.js';
 import { rel } from '../../core/util.js';
@@ -13,7 +13,19 @@ const LISTS: Record<string, string> = {
   exports: 'exports',
 };
 
-const unquote = (s: string) => s.replace(/^['"`]|['"`]$/g, '');
+/**
+ * An inline template with the same line breaks as the source: an escaped `\n` must not add a line
+ * and a backslash at a line end must not remove one, or every later line number would be off.
+ */
+function sourceLinesOf(n: Node | undefined): string | undefined {
+  if (stringValue(n) === undefined) return undefined;
+  return n!
+    .getText()
+    .slice(1, -1)
+    .replace(/\\(\r\n|[\s\S])/g, (_, c: string) => (/^[\r\n]/.test(c) ? c : /[nrt]/.test(c) ? ' ' : c));
+}
+
+const unquote =(s: string) => s.replace(/^['"`]|['"`]$/g, '');
 
 /** Reads Angular decorators: kind, selector/pipe name, standalone, template, imports, host. */
 export const angularMetaDetector: Detector = {
@@ -44,7 +56,7 @@ export const angularMetaDetector: Detector = {
         if (kind === 'Component') {
           const url = stringValue(objProp(obj, 'templateUrl'));
           const inlineNode = objProp(obj, 'template');
-          const inlineText = stringValue(inlineNode);
+          const inlineText = sourceLinesOf(inlineNode);
           if (url) {
             const abs = path.resolve(path.dirname(sourceFile.getFilePath()), url);
             meta.templateFile = rel(root, abs);

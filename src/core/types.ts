@@ -20,6 +20,12 @@ export interface CodeSymbol {
   body?: string;
   /** State written by an effect, e.g. "page(untracked)". */
   writes?: string[];
+  /** createActionGroup: the action creators it defines. */
+  events?: { name: string; line: number }[];
+  /** signalStore: features whose members cannot be read from syntax. */
+  opaque?: string[];
+  /** Classes: readonly members initialised with a string literal. */
+  literals?: Record<string, string>;
 }
 
 /** A place where a model field (interface property or enum member) is used, matched by name. */
@@ -71,6 +77,8 @@ export interface Edge {
   toFile?: string;
   /** Resolved display name of the target (e.g. the class behind a selector). */
   toName?: string;
+  /** HTTP calls: the URL's parts, kept when a subclass could fill some of them in. */
+  urlParts?: import('./url.js').UrlPart[];
   /** Selector used to resolve the target (child-bind). */
   via?: string;
   /** Free-form qualifier: "declarations", "useClass Foo", "interceptor". */
@@ -134,6 +142,16 @@ export interface RouteEntry {
   resolvers: string[];
   /** Variable or call that declares this route table. */
   table: string;
+  /** The route this one is nested under (through `children` or `loadChildren`). */
+  parent?: { file: string; line: number };
+  /** Own guards that also apply to child routes (canActivate, canActivateChild, canMatch). */
+  inheritable: string[];
+  /** Guards applied by ancestor routes. */
+  inherited: string[];
+  /** `data` of the nearest ancestor that has some (only when this route has none). */
+  parentData?: string;
+  /** Registered with `RouterModule.forChild`: the mount path is unknown unless a lazy route resolves it. */
+  forChild?: boolean;
 }
 
 export interface FileEntry {
@@ -144,6 +162,8 @@ export interface FileEntry {
   lineCount: number;
   /** Relative path -> hash for every input that influences this entry (ts + templates). */
   inputs: Record<string, string>;
+  /** Imported name -> project module path, or '' for a framework import. */
+  imports: Record<string, string>;
   meta: AngularMeta[];
   symbols: CodeSymbol[];
   edges: Edge[];
@@ -172,6 +192,8 @@ export interface SharedState {
   fields: Map<string, Map<string, string>>;
   /** class name -> injected fields inherited from ancestor classes (possibly in other files) */
   baseFields: Map<string, Map<string, string>>;
+  /** class name -> state members (name -> kind) inherited from ancestor classes. */
+  baseState: Map<string, Map<string, string>>;
   /** Names of every interface property in the project (for the field usage index). */
   fieldNames: Set<string>;
   /** Enum name -> member names. */

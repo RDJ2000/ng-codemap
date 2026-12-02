@@ -1,5 +1,6 @@
 import { Node, SyntaxKind } from 'ts-morph';
 import { isFn, shortBody } from '../../core/ast.js';
+import { readonlyLiterals } from '../../core/url.js';
 import type { Detector } from '../../core/types.js';
 
 const range = (n: Node) => ({ start: n.getStartLineNumber(), end: n.getEndLineNumber() });
@@ -78,11 +79,13 @@ export const symbolsDetector: Detector = {
         .getImplements()
         .map((i) => i.getExpression().getText())
         .filter((n) => NOTABLE_IMPLEMENTS.has(n));
+      const literals = readonlyLiterals(cls);
       entry.symbols.push({
         kind: 'class',
         name: owner,
         ...range(cls),
         ...(impl.length ? { detail: impl.join(',') } : {}),
+        ...(Object.keys(literals).length ? { literals } : {}),
       });
 
       const base = cls.getExtends()?.getExpression().getText();
@@ -101,7 +104,11 @@ export const symbolsDetector: Detector = {
       }
       for (const m of cls.getMethods()) {
         // Guards, resolvers and interceptors carry their logic in one method: keep it readable.
-        entry.symbols.push({ kind: 'method', name: m.getName(), owner, ...range(m), ...(impl.length ? bodyField(m, 450) : {}) });
+        // So is a method that only returns an expression: its body is the rule it implements.
+        const statements = m.getBody()?.asKind(SyntaxKind.Block)?.getStatements() ?? [];
+        const onlyReturns = statements.length === 1 && !!statements[0]!.asKind(SyntaxKind.ReturnStatement)?.getExpression();
+        const body = impl.length ? bodyField(m, 450) : onlyReturns ? bodyField(m, 160) : {};
+        entry.symbols.push({ kind: 'method', name: m.getName(), owner, ...range(m), ...body });
       }
       for (const g of cls.getGetAccessors()) {
         entry.symbols.push({ kind: 'method', name: g.getName(), owner, ...range(g), detail: 'get', ...bodyField(g, 160) });

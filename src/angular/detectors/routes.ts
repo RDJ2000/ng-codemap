@@ -5,12 +5,21 @@ import type { DetectContext, Detector, RouteEntry } from '../../core/types.js';
 import { rel } from '../../core/util.js';
 
 const GUARD_KEYS = ['canActivate', 'canActivateChild', 'canDeactivate', 'canMatch'];
+/** Guards on a parent that also run for its children (canDeactivate applies to its own route only). */
+const INHERITED_KEYS = ['canActivate', 'canActivateChild', 'canMatch'];
 const ROUTER_CALLS = new Set(['provideRouter', 'RouterModule.forRoot', 'RouterModule.forChild']);
 
 const joinPath = (prefix: string, p: string) =>
   '/' + [prefix, p].map((s) => s.replace(/^\/+|\/+$/g, '')).filter(Boolean).join('/');
 
-function parseTable(arr: ArrayLiteralExpression, prefix: string, table: string, ctx: DetectContext): void {
+function parseTable(
+  arr: ArrayLiteralExpression,
+  prefix: string,
+  table: string,
+  ctx: DetectContext,
+  above?: RouteEntry,
+  forChild = false,
+): void {
   const dir = path.dirname(ctx.sourceFile.getFilePath());
   for (const el of arr.getElements()) {
     const obj = el.asKind(SyntaxKind.ObjectLiteralExpression);
@@ -46,12 +55,17 @@ function parseTable(arr: ArrayLiteralExpression, prefix: string, table: string, 
       guards,
       resolvers,
       table,
+      inheritable: INHERITED_KEYS.flatMap((k) => arrayItems(objProp(obj, k)).map((i) => i.text)),
+      inherited: above ? [...above.inherited, ...above.inheritable] : [],
+      ...(above ? { parent: { file: ctx.relPath, line: above.line } } : {}),
+      ...(!dataText && (above?.data ?? above?.parentData) ? { parentData: above!.data ?? above!.parentData } : {}),
+      ...(forChild ? { forChild: true } : {}),
     };
     ctx.entry.routes.push(route);
     if (route.target && !route.target.startsWith('(')) {
       ctx.entry.edges.push({ kind: 'route', from: full, to: route.target, line, ...(targetFile ? { toFile: targetFile } : {}) });
     }
-    if (children) parseTable(children, full, table, ctx);
+    if (children) parseTable(children, full, table, ctx, route, forChild);
   }
 }
 
@@ -60,10 +74,17 @@ export const routesDetector: Detector = {
   name: 'routes',
   run(ctx) {
     const visited = new Set<Node>();
+    // Variables handed to RouterModule.forChild: their mount path is decided elsewhere.
+    const childTables = new Set(
+      ctx.sourceFile
+        .getDescendantsOfKind(SyntaxKind.CallExpression)
+        .filter((c) => c.getExpression().getText() === 'RouterModule.forChild')
+        .map((c) => c.getArguments()[0]?.getText()),
+    );
     const handle = (arr: ArrayLiteralExpression, table: string) => {
       if (visited.has(arr)) return;
       visited.add(arr);
-      parseTable(arr, '', table, ctx);
+      parseTable(arr, '', table, ctx, undefined, table === 'RouterModule.forChild' || childTables.has(table));
     };
 
     for (const decl of ctx.sourceFile.getVariableDeclarations()) {

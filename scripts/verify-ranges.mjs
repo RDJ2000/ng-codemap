@@ -29,7 +29,7 @@ for (const e of entries) {
     }
     // A range may begin at decorators, which can span several lines before the name appears.
     const startsWithDecorator = (src[s.start - 1] ?? '').trim().startsWith('@');
-    const head = src.slice(s.start - 1, Math.min(s.end, s.start + (startsWithDecorator ? 14 : 3))).join('\n');
+    const head = src.slice(s.start - 1, startsWithDecorator ? s.end : Math.min(s.end, s.start + 3)).join('\n');
     if (!head.includes(s.name) && !(s.name === 'constructor' && head.includes('constructor'))) {
       fail('name not at start', e.file, `${s.kind} ${s.name} L${s.start}-${s.end} -> "${src[s.start - 1]?.trim()}"`);
     }
@@ -43,8 +43,13 @@ for (const e of entries) {
     const target = (x.toName ?? x.to).split('.').pop().replace(/\(.*$/, '');
     const tsrc = lines(x.toFile.endsWith('.ts') ? x.toFile : `${x.toFile}.ts`);
     const decorated = (tsrc[x.toRange[0] - 1] ?? '').trim().startsWith('@');
-    const head = tsrc.slice(x.toRange[0] - 1, x.toRange[0] + (decorated ? 14 : 3)).join('\n');
-    if (!head.includes(target)) fail('edge target', e.file, `${x.kind} ${x.from} -> ${x.to} @${x.toFile}:L${x.toRange.join('-')} head="${tsrc[x.toRange[0] - 1]?.trim()}"`);
+    const head = tsrc.slice(x.toRange[0] - 1, decorated ? x.toRange[1] : x.toRange[0] + 3).join('\n');
+    // createActionGroup keys are written as 'Load Success' for loadSuccess; feature selectors are generated.
+    const first = (tsrc[x.toRange[0] - 1] ?? '').trim();
+    const key = /^['"]?([A-Za-z][\w ]*)['"]?\s*:/.exec(first)?.[1];
+    const eventName = key?.split(' ').map((w, i) => (i ? w[0].toUpperCase() : w[0].toLowerCase()) + w.slice(1)).join('');
+    const featureSelector = target.startsWith('select') && /createFeature\(/.test(head);
+    if (!head.includes(target) && eventName !== target && !featureSelector) fail('edge target', e.file, `${x.kind} ${x.from} -> ${x.to} @${x.toFile}:L${x.toRange.join('-')} head="${tsrc[x.toRange[0] - 1]?.trim()}"`);
   }
   for (const t of e.templates) {
     const tsrc = t.inline ? src : lines(t.file);
@@ -53,9 +58,14 @@ for (const e of entries) {
       const first = (tsrc[b.start - 1] ?? '').trim();
       const last = (tsrc[b.end - 1] ?? '').trim();
       const label = b.label.split(/[ (]/)[0];
-      const ok = label.startsWith('@') ? first.includes(label) || first.startsWith('}') : first.includes(label.replace('*', '')) || first.includes('*');
+      const ok = label.startsWith('@')
+        ? first.includes(label) || first.startsWith('}')
+        : label.startsWith('<ng-content')
+          ? first.includes('<ng-content')
+          : first.includes(label.replace('*', '')) || first.includes('*');
       if (!ok) fail('template block start', t.file, `${b.label} L${b.start} -> "${first}"`);
-      if (!/[}>;]$/.test(last) && !last.endsWith('`')) fail('template block end', t.file, `${b.label} L${b.end} -> "${last}"`);
+      // A branch ends on the line that opens the next one: "} @else {".
+      if (!/[}>;]$/.test(last) && !last.endsWith('`') && !/^\}\s*@/.test(last)) fail('template block end', t.file, `${b.label} L${b.end} -> "${last}"`);
     }
     for (const x of t.edges) {
       checked++;

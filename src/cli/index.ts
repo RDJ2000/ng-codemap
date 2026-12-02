@@ -1,6 +1,10 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildMap } from '../build.js';
+import { buildGraph } from '../graph/build-graph.js';
+import { renderArchitectureHtml, VIEW_FILE } from '../view/render.js';
 import { ALL_TARGETS, initInstructions, type Target } from '../init.js';
 import { findStale, writeOutput } from '../output/write.js';
 import { watchProject } from '../watch.js';
@@ -11,7 +15,11 @@ Usage:
   ng-codemap build [root] [--out <dir>] [--include <glob>]...
   ng-codemap watch [root] [--out <dir>] [--include <glob>]... [--debounce <ms>]
   ng-codemap check [root] [--out <dir>]
+  ng-codemap view [root] [--out <dir>] [--include <glob>]... [--no-open]
   ng-codemap init [root] [--targets claude,copilot,cursor,agents] [--out <dir>] [--dry-run] [--remove]
+
+view builds the map and writes <out>/architecture.html, an offline interactive page (route map,
+click-to-trace, search, "copy context for AI"), then opens it unless --no-open is given.
 
 init adds a short "use the code map first" block to the instruction files AI tools read
 (CLAUDE.md, .github/copilot-instructions.md, .cursor/rules/ng-codemap.mdc, AGENTS.md). Your existing
@@ -38,21 +46,35 @@ interface Parsed {
   targets?: Target[];
   dryRun: boolean;
   remove: boolean;
+  open: boolean;
+}
+
+/** Opens a file with the system's default application; failing to open is not an error. */
+function openFile(file: string): void {
+  const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+  const child = spawn(command, [file], { detached: true, stdio: 'ignore' });
+  child.on('error', () => console.warn(`Could not open it automatically: ${file}`));
+  child.unref();
 }
 
 function parse(argv: string[]): Parsed {
   const [cmd = 'help', ...rest] = argv;
-  const p: Parsed = { cmd, root: '.', out: '.codemap', include: [], debounce: 300, dryRun: false, remove: false };
+  const p: Parsed = { cmd, root: '.', out: '.codemap', include: [], debounce: 300, dryRun: false, remove: false, open: true };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
     if (a === '--dry-run') p.dryRun = true;
     else if (a === '--remove') p.remove = true;
+    else if (a === '--no-open') p.open = false;
     else if (a === '--targets') {
       const list = (rest[++i] ?? '').split(',').map((t) => t.trim()).filter(Boolean);
       const bad = list.filter((t) => !ALL_TARGETS.includes(t as Target));
       if (bad.length || !list.length) throw new Error(`--targets expects a comma list of: ${ALL_TARGETS.join(', ')}`);
       p.targets = list as Target[];
-    } else if (a === '--out') p.out = rest[++i] ?? p.out;
+    } else if (a === '--out') {
+      const value = rest[++i];
+      if (!value || value.startsWith('--')) throw new Error('--out needs a folder name');
+      p.out = value;
+    }
     else if (a === '--include') p.include.push(rest[++i] ?? '');
     else if (a === '--debounce') p.debounce = Number(rest[++i]) || p.debounce;
     else if (!a.startsWith('--')) p.root = a;
@@ -71,6 +93,18 @@ async function main() {
     console.log(`Mapped ${s.files} files (Angular ${result.env.version ?? 'unknown'}) -> ${path.relative(process.cwd(), outDir) || '.'}`);
     console.log(`~${s.sourceTokens} source tokens -> ~${s.mapTokens} map tokens (${s.reductionPct}% smaller, estimate)`);
     for (const w of new Set(result.env.warnings)) console.warn(`warning: ${w}`);
+    return;
+  }
+
+  if (p.cmd === 'view') {
+    const result = await buildMap({ root, include: p.include.length ? p.include : undefined });
+    writeOutput(result, outDir);
+    const graph = buildGraph(result.entries);
+    const file = path.join(outDir, VIEW_FILE);
+    writeFileSync(file, renderArchitectureHtml(graph, { title: path.basename(root), mapDir: path.relative(root, outDir) }));
+    console.log(`${graph.nodes.length} nodes, ${graph.links.length} links -> ${path.relative(process.cwd(), file)}`);
+    for (const w of new Set(result.env.warnings)) console.warn(`warning: ${w}`);
+    if (p.open) openFile(file);
     return;
   }
 

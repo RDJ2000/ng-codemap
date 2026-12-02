@@ -43,12 +43,24 @@ function edgeNotes(edges: Edge[], file: string): string {
   const writes = of('write', (e) => `${e.to}${e.detail === 'untracked' ? '(untracked)' : ''}`);
   const emits$ = of('emit', (e) => e.to);
   const injects = of('inject', (e) => `${e.to}${where(e, file)}`);
-  const emits = of('ngrx-emit', (e) => `${e.to}${where(e, file)}`);
+  // Group events (`Group.event`) all live in one file: give the line here and name the file once.
+  const groupFiles = new Set<string>();
+  const action = (e: Edge) => {
+    if (!e.to.includes('.') || !e.toRange || !e.toFile || e.toFile === file) return `${e.to}${where(e, file)}`;
+    if (e.to.split('.')[1]!.startsWith('select')) return `${e.to}${where(e, file)}`;
+    groupFiles.add(e.toFile);
+    return `${e.to}:L${e.toRange[0]}`;
+  };
+  const emits = of('ngrx-emit', action);
   const selects = of('ngrx-select', (e) => `${e.to}${where(e, file)}`);
-  const handles = of('ngrx-on', (e) => `${e.to}${where(e, file)}`);
-  const listens = of('ngrx-effect', (e) => `${e.to}${where(e, file)}`);
+  // A reducer's list shows where each on() is; the action files are named once, at the end.
+  const handles = of('ngrx-on', (e) => `${e.to} L${e.line}`);
+  const actionFiles = [...new Set(edges.filter((e) => e.kind === 'ngrx-on' && e.toFile && e.toFile !== file).map((e) => e.toFile))];
+  const listens = of('ngrx-effect', action);
   const out: string[] = [];
-  if (handles.length) out.push(`handles ${handles.join(', ')}`);
+  if (handles.length) {
+    out.push(`handles ${handles.join(', ')}${actionFiles.length ? ` (actions in ${actionFiles.join(', ')})` : ''}`);
+  }
   if (listens.length) out.push(`listens ${listens.join(', ')}`);
   if (injects.length) out.push(`inject ${injects.join(', ')}`);
   if (calls.length) out.push(`-> ${calls.join(', ')}`);
@@ -58,6 +70,7 @@ function edgeNotes(edges: Edge[], file: string): string {
   if (writes.length) out.push(`writes ${writes.join(',')}`);
   if (emits.length) out.push(`dispatch ${emits.join(', ')}`);
   if (selects.length) out.push(`select ${selects.join(', ')}`);
+  if (groupFiles.size) out.push(`(actions in ${[...groupFiles].join(', ')})`);
   return out.join(' ');
 }
 
@@ -82,8 +95,10 @@ function edgeRow(x: Edge, file: string): { line: number; depth: number; text: st
     case 'uses-directive':
       text = `${at} ${x.from} -> ${x.to}${where(x, file)}`;
       break;
-    default:
-      text = `${at} ${x.from} -> ${x.to}${x.toRange ? ` ${range(...x.toRange)}` : ''}`;
+    default: {
+      const elsewhere = where(x, file);
+      text = `${at} ${x.from} -> ${x.to}${elsewhere || (x.toRange ? ` ${range(...x.toRange)}` : '')}`;
+    }
   }
   return { line: x.line, depth: 99, text };
 }
@@ -121,7 +136,9 @@ function routeLine(r: RouteEntry, file: string): string {
   const resolve = r.resolvers.length ? ` resolve: ${r.resolvers.join(',')}` : '';
   const data = r.data ? ` data: ${r.data}` : '';
   const src = r.targetFile && r.targetFile !== file ? ` @${r.targetFile}` : '';
-  return `L${r.line} ${r.path} -> ${target}${tag}${src}${guards}${data}${resolve}`;
+  const inherited = r.inherited.length ? ` inherited: ${[...new Set(r.inherited)].join(',')}` : '';
+  const parentData = r.parentData ? ` parent data: ${r.parentData}` : '';
+  return `L${r.line} ${r.path} -> ${target}${tag}${src}${guards}${inherited}${data}${parentData}${resolve}`;
 }
 
 const WIRING: { kind: Edge['kind']; detail?: string; label: string }[] = [
@@ -151,7 +168,10 @@ function memberLines(m: CodeSymbol, cls: CodeSymbol, e: FileEntry): string[] {
   const deps = m.deps?.length ? ` deps: ${m.deps.join(',')}` : '';
   const label = m.detail ? `${m.name}(${m.detail})` : m.name;
   const writes = m.writes?.length ? ` writes ${m.writes.join(',')}` : '';
-  const body = m.body ? ` = ${m.body}` : '';
+  // `return this.http.get(...)` says nothing the endpoint annotation does not.
+  const restatesHttp = /^return this\.\w+\.(get|post|put|patch|delete)\b/.test(m.body ?? '') &&
+    e.edges.some((x) => x.kind === 'http' && x.from === `${cls.name}.${m.name}`);
+  const body = m.body && !restatesHttp ? ` = ${m.body}` : '';
   return [
     `${range(m.start, m.end)} ${label}${deps}${notes ? ` ${notes}` : ''}${writes}${body}`,
     ...(m.flow ?? []).map((f) => `    flow: ${f}`),
@@ -178,6 +198,10 @@ function classParts(cls: CodeSymbol, e: FileEntry): ClassParts {
     ).values(),
   ];
   if (injected.length) head.push(`inject: ${injected.join(', ')}`);
+  const endpoints = e.edges.filter((x) => x.kind === 'http' && x.from === cls.name);
+  if (endpoints.length) {
+    head.push(`inherited endpoints: ${endpoints.map((x) => `${x.detail} ${x.to}${x.uncertain ? '?' : ''}`).join(' | ')}`);
+  }
   head.push(...wiringLines(cls.name, e));
 
   const hasWork = (s: CodeSymbol) =>
@@ -196,6 +220,24 @@ const stateLine = (state: CodeSymbol[], cap = Infinity) => {
   return `state: ${items.slice(0, cap).join(' | ')}${items.length > cap ? ` | … +${items.length - cap}` : ''}`;
 };
 
+/** The members of a signalStore, one compact line per kind. */
+function storeLines(store: CodeSymbol, e: FileEntry): string[] {
+  if (!store.detail?.startsWith('signalStore')) return [];
+  const members = e.symbols.filter((s) => s.owner === store.name);
+  const withLines = (list: CodeSymbol[]) => list.map((s) => `${s.name} ${range(s.start, s.end)}`).join(', ');
+  const state = members.filter((s) => s.detail === 'state');
+  const computed = members.filter((s) => s.detail === 'computed');
+  const props = members.filter((s) => s.detail === 'prop');
+  const methods = members.filter((s) => s.kind === 'method');
+  const out: string[] = [];
+  if (state.length) out.push(`  state: ${state.map((s) => s.name).join(', ')}`);
+  if (computed.length) out.push(`  computed: ${withLines(computed)}`);
+  if (props.length) out.push(`  props: ${withLines(props)}`);
+  if (methods.length) out.push(`  methods: ${withLines(methods)}`);
+  if (store.opaque?.length) out.push(`  other features: ${store.opaque.map((o) => `${o}?`).join(', ')}`);
+  return out;
+}
+
 function topLevel(e: FileEntry, classNames: Set<string>): string[] {
   const out: string[] = [];
   const loose = [
@@ -209,9 +251,11 @@ function topLevel(e: FileEntry, classNames: Set<string>): string[] {
   }
   for (const s of e.symbols.filter((x) => !x.owner && x.kind !== 'class')) {
     const notes = edgeNotes(e.edges.filter((x) => x.from === s.name), e.file);
+    const events = s.events?.length ? ` events: ${s.events.map((x) => `${x.name} L${x.line}`).join(', ')}` : '';
     out.push(
-      `${s.kind === 'function' ? 'fn' : s.kind} ${s.name} ${range(s.start, s.end)}${s.detail ? ` (${s.detail})` : ''}${notes ? ` ${notes}` : ''}${s.body ? ` = ${s.body}` : ''}`,
+      `${s.kind === 'function' ? 'fn' : s.kind} ${s.name} ${range(s.start, s.end)}${s.detail ? ` (${s.detail})` : ''}${notes ? ` ${notes}` : ''}${events}${s.body ? ` = ${s.body}` : ''}`,
     );
+    out.push(...storeLines(s, e));
   }
   if (e.routes.length) {
     out.push('routes:');
@@ -266,7 +310,8 @@ export function renderFileParts(e: FileEntry, opts: RenderOptions = DEFAULT_REND
     }
     for (const t of tpls) {
       // Outline only: top-level blocks and the components used. Handlers live in the region files.
-      main.push(...templateLines(t, e.file, { maxDepth: 1, edge: (x) => x.kind === 'uses-component' }));
+      // (calls on injected stores/services stay here: their target is not a member of any region)
+      main.push(...templateLines(t, e.file, { maxDepth: 1, edge: (x) => x.kind === 'uses-component' || (x.kind === 'event' && !!x.via) }));
     }
   }
 

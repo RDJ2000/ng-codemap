@@ -1,5 +1,5 @@
-import { SyntaxKind, type ClassDeclaration } from 'ts-morph';
-import { readRefs, shortBody, writeTargets } from '../../core/ast.js';
+import { SyntaxKind, type ClassDeclaration, type PropertyDeclaration } from 'ts-morph';
+import { readRefs, receiverOf, shortBody, writeTargets } from '../../core/ast.js';
 import type { CodeSymbol, Detector } from '../../core/types.js';
 
 /** Function-style Angular APIs that create reactive state or view/content bindings. */
@@ -30,7 +30,34 @@ function findSymbol(symbols: CodeSymbol[], owner: string, name: string): CodeSym
   return symbols.find((s) => s.owner === owner && s.name === name && (s.kind === 'property' || s.kind === 'method'));
 }
 
-const classOf = (node: { getFirstAncestorByKind: ClassDeclaration['getFirstAncestorByKind'] }) =>
+/** What kind of state a property holds, judged from its initializer and decorators. */
+export function stateKindOf(p: PropertyDeclaration, fields: Map<string, string> = new Map()): string | undefined {
+  let detail: string | undefined;
+  const init = p.getInitializer();
+  const call = init?.asKind(SyntaxKind.CallExpression);
+  if (call) {
+    const text = call.getExpression().getText();
+    const base = text.split('.')[0] ?? '';
+    const receiver = receiverOf(call.getExpression(), fields);
+    if (STATE_CALLS.has(base)) detail = text;
+    // `this.store.selectSignal(x)` or `inject(Store).selectSignal(x)`
+    else if (receiver?.method === 'selectSignal' && (receiver.type === 'Store' || receiver.field)) detail = 'selectSignal';
+    else if (/^this\.\w+\.asReadonly$/.test(text)) detail = 'readonly';
+  }
+  const created = init?.asKind(SyntaxKind.NewExpression);
+  if (created) {
+    const name = created.getExpression().getText();
+    if (STATE_CLASSES.has(name)) detail = name;
+  }
+  for (const d of STATE_DECORATORS) {
+    if (p.getDecorator(d)) detail = `@${d}`;
+  }
+  const hb = p.getDecorator('HostBinding');
+  if (hb) detail = `@HostBinding(${hb.getArguments()[0]?.getText().replace(/['"]/g, '') ?? ''})`;
+  return detail;
+}
+
+const classOf =(node: { getFirstAncestorByKind: ClassDeclaration['getFirstAncestorByKind'] }) =>
   node.getFirstAncestorByKind(SyntaxKind.ClassDeclaration);
 
 /**
@@ -41,7 +68,7 @@ const classOf = (node: { getFirstAncestorByKind: ClassDeclaration['getFirstAnces
  */
 export const stateDetector: Detector = {
   name: 'state',
-  run({ sourceFile, entry }) {
+  run({ sourceFile, entry, shared }) {
     for (const cls of sourceFile.getClasses()) {
       const owner = cls.getName() ?? '<anonymous>';
 
@@ -49,27 +76,7 @@ export const stateDetector: Detector = {
       for (const p of cls.getProperties()) {
         const sym = findSymbol(entry.symbols, owner, p.getName());
         if (!sym) continue;
-        let detail: string | undefined;
-
-        const init = p.getInitializer();
-        const call = init?.asKind(SyntaxKind.CallExpression);
-        if (call) {
-          const text = call.getExpression().getText();
-          const base = text.split('.')[0] ?? '';
-          if (STATE_CALLS.has(base)) detail = text;
-          else if (/^this\.\w+\.selectSignal$/.test(text)) detail = 'selectSignal';
-          else if (/^this\.\w+\.asReadonly$/.test(text)) detail = 'readonly';
-        }
-        const created = init?.asKind(SyntaxKind.NewExpression);
-        if (created) {
-          const name = created.getExpression().getText();
-          if (STATE_CLASSES.has(name)) detail = name;
-        }
-        for (const d of STATE_DECORATORS) {
-          if (p.getDecorator(d)) detail = `@${d}`;
-        }
-        const hb = p.getDecorator('HostBinding');
-        if (hb) detail = `@HostBinding(${hb.getArguments()[0]?.getText().replace(/['"]/g, '') ?? ''})`;
+        const detail = stateKindOf(p, shared.fields.get(owner));
         if (detail) sym.detail = detail;
       }
 
@@ -98,9 +105,10 @@ export const stateDetector: Detector = {
       }
 
       // Pass 2: dependencies between state members.
-      const stateNames = new Set(
-        entry.symbols.filter((s) => s.kind === 'property' && s.owner === owner && s.detail).map((s) => s.name),
-      );
+      const stateNames = new Set([
+        ...(shared.baseState.get(owner)?.keys() ?? []),
+        ...entry.symbols.filter((s) => s.kind === 'property' && s.owner === owner && s.detail).map((s) => s.name),
+      ]);
       for (const p of cls.getProperties()) {
         const sym = findSymbol(entry.symbols, owner, p.getName());
         const call = p.getInitializer()?.asKind(SyntaxKind.CallExpression);
