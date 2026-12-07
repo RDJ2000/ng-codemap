@@ -1,0 +1,11 @@
+<form [formGroup]="form" (ngSubmit)="send()">
+  <fieldset formGroupName="person">
+    <input formControlName="name" />
+  </fieldset>
+  <div formArrayName="pets">
+    <div *ngFor="let p of pets.controls; let i = index" [formGroupName]="i">
+      <input formControlName="name" />
+    </div>
+  </div>
+  <textarea [formControl]="form.controls.note"></textarea>
+</form>

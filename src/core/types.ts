@@ -117,10 +117,22 @@ export interface TemplateEntry {
   edges: Edge[];
   /** Class members displayed or evaluated by the template -> template lines. */
   reads: Record<string, number[]>;
+  /** Names read that are not members of the class (base-class members, template variables) -> lines. */
+  otherReads?: Record<string, number[]>;
+  /** Event handlers calling a method the class does not declare (usually inherited). */
+  otherEvents?: { member: string; name: string; line: number }[];
   /** Pipe name -> lines. */
   pipes: Record<string, number[]>;
   /** Form control names (formControlName / formControl) -> lines. */
   controls: Record<string, number[]>;
+  /** Controls bound in the template, by full path from the form: `['form', 'address', 'city']`. */
+  formBindings?: { path: string[]; line: number }[];
+  /** Form operations written in event handlers, e.g. `(click)="form.reset()"`. */
+  formStatements?: { path: string[]; op: string; event: string; line: number; silent?: boolean }[];
+  /** Child component inputs bound to a member path, e.g. `[group]="row"` inside `@for (row of form.controls.rows.controls)`. */
+  formInputs?: { input: string; path: string[]; tag: string; line: number }[];
+  /** Writes to component state in event handlers and two-way bindings. */
+  stateStatements?: { target: string; op: string; value?: string; event: string; line: number }[];
   /** Every attribute / binding name seen on elements (for directive matching) -> first line. */
   attrs: Record<string, number>;
   /** Template reference variables. */
@@ -176,6 +188,10 @@ export interface FileEntry {
   /** Uses of model fields found in this file and its templates. */
   fieldRefs: FieldRef[];
   warnings: string[];
+  /** Reactive form facts, only for files that have some. */
+  forms?: import('./form-types.js').ClassForms[];
+  /** State facts (signals, subjects, assigned fields), only for files that have some. */
+  state?: import('./state-types.js').ClassState[];
 }
 
 export interface ComponentInfo {

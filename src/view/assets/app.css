@@ -12,6 +12,7 @@
   --g-state: #eda100;
   --g-service: #e87ba4;
   --g-network: #008300;
+  --g-form: #7b53c4;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -28,6 +29,7 @@
     --g-state: #c98500;
     --g-service: #d55181;
     --g-network: #0ca30c;
+    --g-form: #9b77e0;
   }
 }
 * { box-sizing: border-box; }
@@ -107,6 +109,8 @@ aside { background: var(--panel); overflow: auto; padding: 12px; min-height: 0; 
 #empty { position: absolute; inset: 0; display: none; place-content: center; color: var(--muted); padding: 24px; text-align: center; }
 h2 { font-size: 14px; margin: 0 0 4px; overflow-wrap: anywhere; }
 h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 4px; }
+.note { font-size: 12px; padding: 3px 6px; overflow-wrap: anywhere; }
+.note a { color: var(--ink); }
 .path { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .actions a { color: var(--accent); align-self: center; }

@@ -1,0 +1,5 @@
+<form [formGroup]="form">
+  <button (click)="form.reset()">Reset</button>
+  <button (click)="next(); form.controls.agree.setValue(false, { emitEvent: false })">Next</button>
+  <button (click)="form.get('one.name')?.disable()">Lock</button>
+</form>

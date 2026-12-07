@@ -1,0 +1,7 @@
+<form [formGroup]="form" (ngSubmit)="save()">
+  <input formControlName="name" />
+  <app-address-fields [group]="form.controls.address" />
+  @for (pet of form.controls.pets.controls; track pet) {
+    <app-pet-row [row]="pet" />
+  }
+</form>

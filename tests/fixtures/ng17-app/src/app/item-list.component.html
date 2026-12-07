@@ -1,0 +1,10 @@
+@if (items().length) {
+  @for (item of items(); track item) {
+    <button (click)="pick(item)">{{ item }}</button>
+  }
+} @else {
+  <app-badge (cleared)="pick('')" />
+}
+@defer (on idle) {
+  <app-badge />
+}

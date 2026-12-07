@@ -3,12 +3,13 @@
   const data = JSON.parse(document.getElementById('graph-data').textContent);
   cytoscape.use(window.cytoscapeDagre);
 
-  const FLOW = new Set(['handles', 'emits', 'calls', 'writes', 'feeds', 'dispatches', 'triggers', 'reduces', 'selects', 'requests']);
+  const FLOW = new Set(['handles', 'emits', 'calls', 'writes', 'feeds', 'dispatches', 'triggers', 'reduces', 'selects', 'requests', 'changes', 'listens']);
   const GROUPS = {
     ui: { label: 'UI (route, component)', shape: 'round-rectangle' },
     event: { label: 'User event', shape: 'cut-rectangle' },
     logic: { label: 'Method / function', shape: 'rectangle' },
     state: { label: 'State / NgRx', shape: 'barrel' },
+    form: { label: 'Form control / listener', shape: 'round-tag' },
     service: { label: 'Service / guard', shape: 'hexagon' },
     network: { label: 'HTTP endpoint', shape: 'tag' },
   };
@@ -19,6 +20,7 @@
     state: 'state', action: 'state', effect: 'state', reducer: 'state', selector: 'state',
     service: 'service', guard: 'service',
     endpoint: 'network',
+    control: 'form', listener: 'form',
   };
 
   const nodes = new Map(data.nodes.map((n) => [n.id, n]));
@@ -43,16 +45,26 @@
   const where = (n) => (n.file ? `${base(n.file)}:${n.line}` : n.sub || '');
   const range = (n) => (n.file ? `${n.file}:L${n.line}${n.end && n.end !== n.line ? `-${n.end}` : ''}` : '');
 
-  /** Breadth-first closure over links accepted by `accept`; returns id -> depth. */
+  /**
+   * Breadth-first closure over links accepted by `accept`; returns id -> depth.
+   * A `stop` link (a change that fires no listener) reaches its target without continuing beyond it.
+   */
   function reach(starts, direction, accept) {
     const depth = new Map(starts.map((s) => [s, 0]));
+    const ends = new Set();
     const queue = [...starts];
     for (let i = 0; i < queue.length; i++) {
       const id = queue[i];
       for (const l of (direction === 'down' ? out : inc).get(id) || []) {
         if (!accept(l)) continue;
         const next = direction === 'down' ? l.to : l.from;
-        if (!depth.has(next)) {
+        if (l.stop && direction === 'up' && depth.get(id) !== 0) continue;
+        if (l.stop && direction === 'down') {
+          if (!depth.has(next)) {
+            ends.add(next);
+            depth.set(next, depth.get(id) + 1);
+          }
+        } else if (!depth.has(next) || ends.delete(next)) {
           depth.set(next, depth.get(id) + 1);
           queue.push(next);
         }
@@ -93,6 +105,8 @@
   /** User events written in a component's own template. */
   const eventsOf = (component) => data.nodes.filter((n) => n.kind === 'event' && n.sub === component.label);
 
+  const controlsOf = (component) => data.nodes.filter((n) => n.kind === 'control' && n.sub === component.label && n.file === component.file);
+
   // ---------- drawing ----------
   const cy = cytoscape({ container: $('cy'), minZoom: 0.1, maxZoom: 2.5 });
 
@@ -127,7 +141,7 @@
       const n = nodes.get(id);
       const lines = [n.label, `${n.kind}${where(n) ? ` · ${where(n)}` : ''}`];
       // Pointed shapes (hexagon, tag) need extra room so the text stays inside.
-      const pad = ['service', 'network'].includes(GROUP_OF[n.kind]) ? 56 : 30;
+      const pad = ['service', 'network', 'form'].includes(GROUP_OF[n.kind]) ? 56 : 30;
       const width = Math.min(360, Math.max(...lines.map((t) => t.length)) * 6.2 + pad);
       elements.push({ data: { id, text: lines.join('\n'), group: GROUP_OF[n.kind] || 'logic', width }, classes: id === view.focus ? 'focus' : '' });
     }
@@ -283,6 +297,8 @@
     }
     const title = focus ? `Flow through ${nodes.get(focus).label}` : $('view-title').textContent;
     const lines = steps.map((n, i) => `${i + 1}. [${n.kind}] ${n.label}${range(n) ? ` — ${range(n)}` : ''}`);
+    const notes = focus && nodes.get(focus).notes;
+    if (notes && notes.length) lines.push(`${nodes.get(focus).label}:`, ...notes.map((x) => `- ${x.text}`));
     return `${title}\nRead only these line ranges (static analysis; dynamic behaviour may be missing):\n${lines.join('\n')}\n`;
   }
 
@@ -290,7 +306,7 @@
     $('copy-box').hidden = true;
     try {
       await navigator.clipboard.writeText(text);
-      $('copied').textContent = `Copied ${text.split('\n').length - 3} steps.`;
+      $('copied').textContent = `Copied ${text.split('\n').filter((l) => /^\d+\. /.test(l)).length} steps.`;
     } catch {
       // Clipboard can be blocked for local files: show the text to copy by hand.
       $('copy-box').hidden = false;
@@ -322,7 +338,7 @@
     if (!id) {
       box.append(
         el('h2', { textContent: 'How to use' }),
-        el('p', { textContent: 'Click a node to see its details and highlight its path. Double-click to trace it. Search finds any component, method, action or endpoint. Dashed links were matched with incomplete information.' }),
+        el('p', { textContent: 'Click a node to see its details and highlight its path. Double-click to trace it. Search finds any component, method, action, endpoint, form control or state field. Dashed links were matched with incomplete information.' }),
       );
       return;
     }
@@ -340,6 +356,14 @@
     box.append(actions);
 
     if (n.kind === 'component') box.append(section('User events in its template', eventsOf(n).map((e) => row(e.id))) || '');
+    if (n.kind === 'component') box.append(section('Form controls', controlsOf(n).map((c) => row(c.id))) || '');
+    if (n.notes) {
+      const items = n.notes.map((x) => {
+        const href = editorLink(x);
+        return el('li', { className: 'note' }, href ? el('a', { href, textContent: x.text }) : x.text);
+      });
+      box.append(section(n.kind === 'control' || n.kind === 'state' ? 'Changed by' : 'Details', items) || '');
+    }
     const verbs = (l, other) => `${l.kind}${l.label ? ` ${l.label}` : ''} · ${nodes.get(other).kind}`;
     box.append(
       section('Comes from', (inc.get(id) || []).map((l) => row(l.from, verbs(l, l.from)))) || '',
@@ -352,6 +376,8 @@
     Routes: (n) => n.kind === 'route',
     Components: (n) => n.kind === 'component',
     Events: (n) => n.kind === 'event',
+    Forms: (n) => n.kind === 'control' || (n.kind === 'listener' && n.id.startsWith('listener:')),
+    State: (n) => n.kind === 'state' && !!n.notes,
     Endpoints: (n) => n.kind === 'endpoint',
   };
   let tab = 'Routes';

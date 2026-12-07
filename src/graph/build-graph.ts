@@ -1,4 +1,6 @@
 import type { CodeSymbol, FileEntry } from '../core/types.js';
+import { addForms } from './add-forms.js';
+import { addState } from './add-state.js';
 
 export type NodeKind =
   | 'route'
@@ -16,7 +18,9 @@ export type NodeKind =
   | 'effect'
   | 'reducer'
   | 'selector'
-  | 'endpoint';
+  | 'endpoint'
+  | 'control'
+  | 'listener';
 
 export type LinkKind =
   // structure
@@ -24,6 +28,7 @@ export type LinkKind =
   | 'nests'
   | 'guards'
   | 'injects'
+  | 'subscribes'
   // flow: cause -> consequence
   | 'handles'
   | 'emits'
@@ -34,7 +39,9 @@ export type LinkKind =
   | 'triggers'
   | 'reduces'
   | 'selects'
-  | 'requests';
+  | 'requests'
+  | 'changes'
+  | 'listens';
 
 export const FLOW_KINDS: LinkKind[] = [
   'handles',
@@ -47,6 +54,8 @@ export const FLOW_KINDS: LinkKind[] = [
   'reduces',
   'selects',
   'requests',
+  'changes',
+  'listens',
 ];
 
 export interface GraphNode {
@@ -58,6 +67,14 @@ export interface GraphNode {
   file?: string;
   line?: number;
   end?: number;
+  /** Form controls and listeners: one line per operation, shown in the details panel. */
+  notes?: GraphNote[];
+}
+
+export interface GraphNote {
+  text: string;
+  file: string;
+  line: number;
 }
 
 export interface GraphLink {
@@ -67,6 +84,8 @@ export interface GraphLink {
   label?: string;
   /** Matched with incomplete information (shown dashed). */
   uncertain?: boolean;
+  /** The target is affected but passes nothing on, e.g. `setValue(x, { emitEvent: false })`. */
+  stop?: boolean;
 }
 
 export interface Graph {
@@ -376,24 +395,42 @@ export function buildGraph(entries: FileEntry[]): Graph {
     link(parent?.id, child.id, 'nests');
   }
 
+  const unlink = (from: string | undefined, to: string | undefined, kind: LinkKind) => void links.delete(`${kind}|${from}|${to}`);
+  const annotate = (id: string, notes: GraphNote[]) => {
+    const node = nodes.get(id);
+    if (node) node.notes = [...(node.notes ?? []), ...notes];
+  };
+  addForms(entries, { add, link, unlink, member, annotate });
+  addState(entries, { add, link, unlink, member, annotate });
+
   return { nodes: [...nodes.values()], links: [...links.values()] };
 }
 
-/** Node ids reachable from `start` following flow links forwards ("down") or backwards ("up"). */
+/**
+ * Node ids reachable from `start` following flow links forwards ("down") or backwards ("up").
+ * A `stop` link reaches its target without continuing beyond it.
+ */
 export function reach(graph: Graph, start: string, direction: 'down' | 'up'): Set<string> {
-  const next = new Map<string, string[]>();
+  const next = new Map<string, { id: string; stop?: boolean }[]>();
   for (const l of graph.links) {
     if (!FLOW_KINDS.includes(l.kind)) continue;
     const [a, b] = direction === 'down' ? [l.from, l.to] : [l.to, l.from];
-    next.set(a, [...(next.get(a) ?? []), b]);
+    next.set(a, [...(next.get(a) ?? []), { id: b, stop: l.stop }]);
   }
   const seen = new Set<string>([start]);
+  /** Reached only through `stop` links: not expanded unless another path arrives. */
+  const ends = new Set<string>();
   const queue = [start];
   for (let i = 0; i < queue.length; i++) {
-    for (const n of next.get(queue[i]!) ?? []) {
-      if (!seen.has(n)) {
-        seen.add(n);
-        queue.push(n);
+    for (const { id, stop } of next.get(queue[i]!) ?? []) {
+      // Backwards, a silent change explains only the control being traced, not its listeners.
+      if (stop && direction === 'up' && queue[i] !== start) continue;
+      if (stop && direction === 'down') {
+        if (!seen.has(id)) ends.add(id);
+        seen.add(id);
+      } else if (!seen.has(id) || ends.delete(id)) {
+        seen.add(id);
+        queue.push(id);
       }
     }
   }

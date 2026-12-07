@@ -1,0 +1,5 @@
+<form [formGroup]="form">
+  <input formControlName="name" />
+  <select formControlName="kind" (change)="clearPrimary()"></select>
+  <button (click)="addEmail()">Add</button>
+</form>

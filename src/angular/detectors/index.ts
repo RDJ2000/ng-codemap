@@ -4,6 +4,8 @@ import { callsDetector } from './calls.js';
 import { diDetector } from './di.js';
 import { fieldsDetector } from './fields.js';
 import { formsDetector } from './forms.js';
+import { formTraceDetector } from './form-trace.js';
+import { stateTraceDetector } from './state-trace.js';
 import { functionsDetector } from './functions.js';
 import { ngrxDetector } from './ngrx.js';
 import { providersDetector } from './providers.js';
@@ -28,4 +30,6 @@ export const defaultDetectors: Detector[] = [
   fieldsDetector,
   rxjsDetector,
   templateDetector,
+  formTraceDetector,
+  stateTraceDetector,
 ];

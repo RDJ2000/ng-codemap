@@ -41,8 +41,8 @@ export async function detectAngularEnv(root: string): Promise<AngularEnv> {
   const major = version ? Number.parseInt(version, 10) : undefined;
   if (major === undefined || Number.isNaN(major)) {
     warnings.push('Could not detect the Angular version; assuming standalone-by-default (19+).');
-  } else if (major < 18 || major > 20) {
-    warnings.push(`Angular ${version} is outside the tested range 18-20; output may be partial.`);
+  } else if (major < 16 || major > 20) {
+    warnings.push(`Angular ${version} is outside the tested range 16-20; output may be partial.`);
   }
   const hasMajor = major !== undefined && !Number.isNaN(major);
   const compiler = await loadCompiler(root, warnings);

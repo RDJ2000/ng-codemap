@@ -2,6 +2,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { BuildResult } from '../build.js';
 import { estimateTokens, hashText } from '../core/util.js';
+import { formsByFile, renderFormsDoc } from '../trace.js';
+import { renderStateDoc, stateByFile } from '../state-trace.js';
+import { renderTriggersDoc, triggersByFile } from '../triggers.js';
 import { renderFields, renderFileParts, renderIndexParts } from './markdown.js';
 import { assertSafeOutDir, clearPreviousMap, removeOutput } from './safe-dir.js';
 
@@ -38,8 +41,37 @@ export function renderOutputs(result: BuildResult): RenderedOutputs {
   let mapTokens = 0;
   const inputs: Record<string, string> = {};
 
+  const forms = formsByFile(result.entries);
+  const state = stateByFile(result.entries);
+  const triggers = triggersByFile(result.entries);
   for (const e of result.entries) {
-    const { main, parts } = renderFileParts(e);
+    const rendered = renderFileParts(e);
+    const { parts } = rendered;
+    let { main } = rendered;
+    const models = forms.get(e.file);
+    if (models) {
+      const doc = renderFormsDoc(models);
+      files.set(`files/${e.file}.forms.md`, doc.main);
+      for (const p of doc.parts) files.set(`files/${e.file}.forms.${p.name}.md`, p.text);
+      main += `forms: what changes each control and why -> files/${e.file}.forms.md\n`;
+    }
+    const stateModels = state.get(e.file);
+    if (stateModels) {
+      const doc = renderStateDoc(stateModels);
+      // Only worth a file when some field is changed, listened to or sets something off.
+      if (doc.main.includes('\n### ') || doc.parts.length) {
+        files.set(`files/${e.file}.state.md`, doc.main);
+        for (const p of doc.parts) files.set(`files/${e.file}.state.${p.name}.md`, p.text);
+        main += `state: what changes each signal or field and why -> files/${e.file}.state.md\n`;
+      }
+    }
+    const classes = triggers.get(e.file);
+    if (classes?.some((c) => c.triggers.length)) {
+      const doc = renderTriggersDoc(classes);
+      files.set(`files/${e.file}.triggers.md`, doc.main);
+      for (const p of doc.parts) files.set(`files/${e.file}.triggers.${p.name}.md`, p.text);
+      main += `triggers: what each event or hook changes, and hotspots -> files/${e.file}.triggers.md\n`;
+    }
     files.set(`files/${e.file}.md`, main);
     // Only the main entry is read by default; region files are read on demand.
     mapTokens += estimateTokens(main);

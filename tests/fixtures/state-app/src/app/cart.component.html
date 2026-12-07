@@ -1,0 +1,6 @@
+<h1>{{ title() }} ({{ page() }})</h1>
+<button (click)="open = !open">Toggle</button>
+<button (click)="page.set(page() + 1)">Next</button>
+<button (click)="clear()">Clear</button>
+@if (loading) { <p>Loading</p> }
+<button (click)="refresh()">Refresh</button>

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Detector, Edge, TemplateBlock, TemplateEntry } from '../../core/types.js';
 import { hashText, rel } from '../../core/util.js';
+import { NAMED_CHILD_OPS, OPS } from './form-trace.js';
 
 /** Child nodes can live under several keys depending on the node type. */
 const CHILD_KEYS = ['branches', 'cases', 'children', 'empty', 'placeholder', 'loading', 'error'];
@@ -90,6 +91,78 @@ function scanExpr(
   }
 }
 
+/** `form.controls.address` or `form.get('a.b')` -> its parts; undefined when it is anything else. */
+function formPath(source: string | undefined): string[] | undefined {
+  const text = (source ?? '')
+    .replace(/\bthis\.|[!?]/g, '')
+    .replace(/\.get\(['"]([\w.]+)['"]\)/g, '.$1')
+    .replace(/\.controls\b/g, '')
+    .replace(/\[['"](\w+)['"]\]/g, '.$1')
+    // `group()`: a signal input read
+    .replace(/\(\s*\)/g, '')
+    .trim();
+  return /^[A-Za-z_$][\w$]*(\.\w+)*$/.test(text) ? text.split('.').map((s) => (/^\d+$/.test(s) ? '*' : s)) : undefined;
+}
+
+type PathOf = (source: string | undefined) => string[] | undefined;
+
+/** Form operations written straight into an event handler: `form.reset(); form.get('a')?.disable()`. */
+function formStatements(handler: string, pathOf: PathOf): { path: string[]; op: string; silent: boolean }[] {
+  return handler.split(';').flatMap((statement) => {
+    const call = /^\s*([\w$.?!'"\[\]]+(?:\(\))?(?:\.get\(['"][\w.]+['"]\)[?!]*)*(?:\.controls[\w$.?!'"\[\]]*)?)\.(\w+)\s*\((.*)\)\s*$/s.exec(statement);
+    if (!call || !OPS.has(call[2]!)) return [];
+    const [, receiver, op, args] = call as unknown as [string, string, string, string];
+    let path = pathOf(receiver);
+    if (path && NAMED_CHILD_OPS.has(op)) path = [...path, /^\s*['"](\w+)['"]/.exec(args)?.[1] ?? '?'];
+    return path ? [{ path, op, silent: /\bemitEvent\s*:\s*false\b/.test(args) }] : [];
+  });
+}
+
+/**
+ * Follows `[formGroup]`, `formGroupName` and `formArrayName` down the tree, so each `formControlName`
+ * is known by its full path. Returns the path that applies to the element's children.
+ */
+function formScope(n: any, scope: string[] | undefined, line: number, found: (path: string[], line: number) => void, pathOf: PathOf): string[] | undefined {
+  const named = (name: string): string | undefined => {
+    const fixed = (n.attributes ?? []).find((a: any) => a.name === name)?.value;
+    if (fixed) return fixed;
+    const bound = (n.inputs ?? []).find((i: any) => i.name === name);
+    if (!bound) return undefined;
+    const text = src(bound.value);
+    // `[formGroupName]="i"` picks an array element.
+    return /^['"]\w+['"]$/.test(text) ? text.slice(1, -1) : name === 'formControlName' ? '?' : '*';
+  };
+  const expression = (name: string) => (n.inputs ?? []).find((i: any) => i.name === name);
+  const group = expression('formGroup');
+  if (group) return pathOf(src(group.value));
+  const direct = expression('formControl');
+  if (direct) {
+    const path = pathOf(src(direct.value));
+    if (path) found(path, line);
+  }
+  const control = named('formControlName');
+  if (control && scope) found([...scope, ...control.split('.')], line);
+  const nested = named('formGroupName') ?? named('formArrayName');
+  return nested && scope ? [...scope, nested] : scope;
+}
+
+/**
+ * Writes to component state in an event handler: `open = !open`, `filter.status = x`, `count.set(1)`,
+ * `page++`. Only the first name is kept; whether it is a member is checked by the caller.
+ */
+function stateStatements(handler: string): { target: string; op: string; value?: string }[] {
+  return handler.split(';').flatMap((raw) => {
+    const statement = raw.trim();
+    const assign = /^([A-Za-z_$][\w$]*)((?:\.[\w$]+)*)\s*([-+*/]?=)(?!=)\s*([\s\S]+)$/.exec(statement);
+    if (assign) return [{ target: assign[1]!, op: `${assign[2] ? `${assign[2]} ` : ''}${assign[3]}`.replace(/^\./, '.').trim(), value: assign[4]!.trim().slice(0, 60) }];
+    const step = /^([A-Za-z_$][\w$]*)\s*(\+\+|--)$|^(\+\+|--)\s*([A-Za-z_$][\w$]*)$/.exec(statement);
+    if (step) return [{ target: (step[1] ?? step[4])!, op: (step[2] ?? step[3])! }];
+    const call = /^([A-Za-z_$][\w$]*)\.(set|update|next|mutate)\s*\(([\s\S]*)\)$/.exec(statement);
+    if (call) return [{ target: call[1]!, op: call[2]!, value: call[3]!.trim().slice(0, 60) }];
+    return [];
+  });
+}
+
 const rootIdent = (s: string | undefined) => /^\s*([A-Za-z_$][\w$]*)/.exec(s ?? '')?.[1];
 const STATIC_SKIP = new Set(['class', 'id', 'style', 'type', 'name', 'ngSkipHydration', 'i18n']);
 
@@ -156,12 +229,18 @@ export const templateDetector: Detector = {
       const scan = (expr: any, line: number) =>
         scanExpr(
           expr,
-          (name) => members.has(name) && addLine(tpl.reads, name, line),
+          (name) => (members.has(name) ? addLine(tpl.reads, name, line) : addLine((tpl.otherReads ??= {}), name, line)),
           (name) => addLine(tpl.pipes, name, line),
           (name) => fieldRef(name, line),
         );
 
-      const visit = (nodes: any[], depth: number, parentKind: string) => {
+      /** `@for (row of form.controls.rows.controls)`: loop variable -> the control it stands for. */
+      const loopPath = (loops: Map<string, string[]>): PathOf => (source) => {
+        const path = formPath(source);
+        const alias = path && loops.get(path[0]!);
+        return alias ? [...alias, ...path!.slice(1)] : path;
+      };
+      const visit = (nodes: any[], depth: number, parentKind: string, scope?: string[], loops = new Map<string, string[]>()) => {
         nodes.forEach((n, i) => {
           if (!n || typeof n !== 'object') return;
           const kind = kindOf(n);
@@ -179,6 +258,26 @@ export const templateDetector: Detector = {
           if (kind === 'DeferredBlock') {
             for (const t of Object.values(n.triggers ?? {}) as any[]) if (t?.value) scan(t.value, line);
           }
+
+          // A loop over a form array's controls makes its variable stand for one element.
+          let childLoops = loops;
+          const over = kind === 'ForLoopBlock' ? { item: n.item?.name, of: src(n.expression) }
+            : kind === 'Template' ? {
+                item: (n.variables ?? []).find((v: any) => v.value === '$implicit')?.name,
+                of: src((n.templateAttrs ?? []).find((a: any) => a.name === 'ngForOf')?.value),
+              }
+            : undefined;
+          if (over?.item && /\.controls\s*$/.test(over.of ?? '')) {
+            const path = loopPath(loops)(over.of);
+            if (path) childLoops = new Map([...loops, [over.item, [...path, '*']]]);
+          }
+          const pathOf = loopPath(childLoops);
+
+          // A structural directive repeats the element's attributes on its wrapper: read them once.
+          const childScope =
+            kind === 'Element' || (kind === 'Template' && !n.templateAttrs?.length)
+              ? formScope(n, scope, line, (path, at) => (tpl.formBindings ??= []).push({ path, line: at }), pathOf)
+              : scope;
 
           const tag: string | undefined = kind === 'Element' ? n.name : kind === 'Template' ? n.tagName : undefined;
           const isChildComponent = kind === 'Element' && typeof tag === 'string' && tag.includes('-');
@@ -211,6 +310,15 @@ export const templateDetector: Detector = {
             }
             if (isChildComponent) {
               addEdge({ kind: 'child-bind', from: `[${inp.name}]`, to: inp.name, via: tag!, line: at, detail: src(inp.value) });
+              // A form (or part of one) handed to a child component; whether it is a form is decided later.
+              const path = pathOf(src(inp.value));
+              if (path && members.has(path[0]!)) (tpl.formInputs ??= []).push({ input: inp.name, path, tag: tag!, line: at });
+            }
+            // `[(ngModel)]="name"`: the user writes `name`.
+            const twoWay = (n.outputs ?? []).some((o: any) => o.name === `${inp.name}Change`);
+            const bound = rootIdent(src(inp.value));
+            if (twoWay && bound && members.has(bound)) {
+              (tpl.stateStatements ??= []).push({ target: bound, op: 'two-way binding', event: `[(${inp.name})]`, line: at });
             }
           }
           for (const o of n.outputs ?? []) {
@@ -231,6 +339,21 @@ export const templateDetector: Detector = {
                 ...(type ? { via: type, detail: call![2]! } : {}),
               });
             }
+            // A handler calling something the class does not declare, probably inherited: resolved by the tracers.
+            if (!member && target && o.sourceSpan && /^\s*[\w$]+\s*\(/.test(o.handler?.source ?? '')) {
+              (tpl.otherEvents ??= []).push({ member: target, name: `(${o.name})`, line: at });
+            }
+            for (const s of stateStatements(o.handler?.source ?? '')) {
+              // Two-way bindings are recorded from their input; `x = $event` would repeat them.
+              const twoWay = o.name.endsWith('Change') && (n.inputs ?? []).some((i: any) => `${i.name}Change` === o.name);
+              if (members.has(s.target) && !twoWay) (tpl.stateStatements ??= []).push({ ...s, event: `(${o.name})`, line: at });
+            }
+            for (const { silent, ...statement } of formStatements(o.handler?.source ?? '', pathOf)) {
+              // Whether the first name is a form is decided later; other objects are dropped there.
+              if (members.has(statement.path[0]!)) {
+                (tpl.formStatements ??= []).push({ ...statement, event: `(${o.name})`, line: at, ...(silent ? { silent } : {}) });
+              }
+            }
             // Handlers are not "reads", but string keys and field accesses inside them are field uses.
             scanExpr(o.handler, () => {}, () => {}, (name) => fieldRef(name, at));
             if (isChildComponent) {
@@ -240,8 +363,8 @@ export const templateDetector: Detector = {
 
           for (const key of CHILD_KEYS) {
             const v = n[key];
-            if (Array.isArray(v)) visit(v, label ? depth + 1 : depth, kind);
-            else if (v && typeof v === 'object') visit([v], label ? depth + 1 : depth, kind);
+            if (Array.isArray(v)) visit(v, label ? depth + 1 : depth, kind, childScope, childLoops);
+            else if (v && typeof v === 'object') visit([v], label ? depth + 1 : depth, kind, childScope, childLoops);
           }
         });
       };
